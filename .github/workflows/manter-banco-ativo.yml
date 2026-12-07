@@ -1,0 +1,25 @@
+name: Manter banco ativo
+
+on:
+  schedule:
+    - cron: "0 12 */3 * *"   # a cada 3 dias, 09h no horário de Brasília
+  workflow_dispatch:          # permite rodar na mão pela aba Actions
+
+permissions:
+  actions: write              # usado pelo passo que mantém o agendamento ligado
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Consultar o banco (só leitura)
+        env:
+          URL: https://rjqkxwdrkyeixfdjuhxi.supabase.co
+          KEY: sb_publishable_AYG3oyr8-uvfkrt42kfSIQ_fekDgeB7
+        run: |
+          curl --fail --silent --show-error \
+            -H "apikey: $KEY" -H "Authorization: Bearer $KEY" \
+            "$URL/rest/v1/categorias?select=id&limit=1"
+
+      - name: Evitar que o GitHub desligue o agendamento
+        uses: liskin/gh-workflow-keepalive@v1
