@@ -2,11 +2,11 @@ name: Manter banco ativo
 
 on:
   schedule:
-    - cron: "0 12 */3 * *"   # a cada 3 dias, 09h no horário de Brasília
-  workflow_dispatch:          # permite rodar na mão pela aba Actions
+    - cron: "0 12 */3 * *"   # a cada 3 dias
+  workflow_dispatch:          
 
 permissions:
-  actions: write              # usado pelo passo que mantém o agendamento ligado
+  actions: write              
 
 jobs:
   ping:
