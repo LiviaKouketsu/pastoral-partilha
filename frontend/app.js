@@ -150,8 +150,8 @@ async function pageRecebimento() {
   $("#rec-grupos").innerHTML = Object.entries(porCat).map(([cat, itens]) => card(`
     <div class="p-5">
       <h3 class="font-display font-semibold text-lg text-primary mb-3">${esc(cat)}</h3>
-      <div class="space-y-2">
-        ${itens.map(v => `<div class="flex items-center gap-3 py-1">
+        <div class="rounded-md overflow-hidden border border-outline-light">
+        ${itens.map(v => `<div class="flex items-center gap-3 px-3 py-2 odd:bg-white even:bg-secondary/10">
           <div class="flex-1"><span class="font-medium">${esc(v.item)}</span>
             <span class="text-on-surface-variant text-sm">· ${esc(embalagem(v))}</span></div>
           <span class="text-sm text-on-surface-variant">tem ${fmtNum(v.estoque)}</span>
