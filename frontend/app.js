@@ -132,6 +132,7 @@ const LISTRA = "odd:bg-white even:bg-secondary/40";
 const fmtDia = (iso) => iso.split("-").reverse().join("/");
 const fmtDiaLongo = (iso) => new Date(iso + "T12:00:00").toLocaleDateString("pt-BR",
   { weekday: "long", day: "2-digit", month: "long", year: "numeric" });
+const fmtHora = (ts) => ts ? new Date(ts).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "";
 
 // ---------- Calendário próprio (no lugar do calendário do navegador) ----------
 // campoData(id, valor) gera o campo; ativarCalendario(id) liga o calendário.
@@ -296,18 +297,17 @@ async function pageRecebimento(dataInicial = hojeISO()) {
     const box = $("#rec-feitas");
     const dia = $("#rec-data").value || hojeISO();
     const { data: ents, error } = await db.from("entradas")
-      .select("id,quantidade,variacao_id, variacoes(tamanho,unidade, itens(nome))")
+      .select("id,quantidade,variacao_id,criado_em, variacoes(tamanho,unidade, itens(nome))")
       .eq("data", dia).order("criado_em", { ascending: false });
     if (error) { box.innerHTML = ""; return showToast("Erro ao carregar a contagem: " + error.message, "error"); }
     if (!ents.length) { box.innerHTML = ""; return; }
-    const nomeDe = e => `${e.variacoes?.itens?.nome || ""} ${e.variacoes ? embalagem(e.variacoes) : ""}`;
-    ents.sort((a, b) => nomeDe(a).localeCompare(nomeDe(b)));
     box.innerHTML = card(`<div class="p-5">
       <h2 class="font-display font-semibold text-xl text-primary">
         Contagem salva no dia ${fmtDia(dia)} <span class="text-on-surface-variant text-base font-sans font-normal">(${ents.length} linhas)</span></h2>
-      <p class="text-on-surface-variant text-sm my-3">Contou errado? Toque na lixeira da linha para corrigir o valor ou apagar.</p>
+      <p class="text-on-surface-variant text-sm my-3">Em ordem de digitação, a mais recente no topo. Contou errado? Toque na lixeira para corrigir ou apagar.</p>
       <div class="rounded-md overflow-hidden border border-outline-light">
         ${ents.map(e => `<div class="flex items-center gap-3 px-3 py-2 ${LISTRA}">
+          <span class="text-xs text-on-surface-variant tabular-nums w-12">${fmtHora(e.criado_em)}</span>
           <div class="flex-1"><span class="font-medium">${esc(e.variacoes?.itens?.nome || "Item")}</span>
             <span class="text-on-surface-variant text-sm">${e.variacoes ? "· " + esc(embalagem(e.variacoes)) : ""}</span></div>
           <span class="font-semibold w-12 text-right">${fmtNum(e.quantidade)}</span>
@@ -486,18 +486,17 @@ async function pageSaida(dataInicial = hojeISO()) {
     const box = $("#sai-feitas");
     const dia = $("#sai-data").value || hojeISO();
     const { data: ents, error } = await db.from("saidas")
-      .select("id,quantidade,variacao_id, variacoes(tamanho,unidade, itens(nome))")
+      .select("id,quantidade,variacao_id,criado_em, variacoes(tamanho,unidade, itens(nome))")
       .eq("data", dia).order("criado_em", { ascending: false });
     if (error) { box.innerHTML = ""; return showToast("Erro ao carregar as saídas: " + error.message, "error"); }
     if (!ents.length) { box.innerHTML = ""; return; }
-    const nomeDe = e => `${e.variacoes?.itens?.nome || ""} ${e.variacoes ? embalagem(e.variacoes) : ""}`;
-    ents.sort((a, b) => nomeDe(a).localeCompare(nomeDe(b)));
     box.innerHTML = card(`<div class="p-5">
       <h2 class="font-display font-semibold text-xl text-primary">
         Saídas do dia ${fmtDia(dia)} <span class="text-on-surface-variant text-base font-sans font-normal">(${ents.length} linhas)</span></h2>
-      <p class="text-on-surface-variant text-sm my-3">Errou? Toque na lixeira da linha para corrigir o valor ou apagar (o estoque volta).</p>
+      <p class="text-on-surface-variant text-sm my-3">Em ordem de digitação, a mais recente no topo. Errou? Toque na lixeira para corrigir ou apagar (o estoque volta).</p>
       <div class="rounded-md overflow-hidden border border-outline-light">
         ${ents.map(e => `<div class="flex items-center gap-3 px-3 py-2 ${LISTRA}">
+          <span class="text-xs text-on-surface-variant tabular-nums w-12">${fmtHora(e.criado_em)}</span>
           <div class="flex-1"><span class="font-medium">${esc(e.variacoes?.itens?.nome || "Item")}</span>
             <span class="text-on-surface-variant text-sm">${e.variacoes ? "· " + esc(embalagem(e.variacoes)) : ""}</span></div>
           <span class="font-semibold w-12 text-right text-error">-${fmtNum(e.quantidade)}</span>
