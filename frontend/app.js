@@ -1,4 +1,5 @@
-const LIMITE_ESTOQUE_BAIXO = 5;
+
+ const LIMITE_ESTOQUE_BAIXO = 5;
 
 let db = null;
 const configOk = SUPABASE_URL && !SUPABASE_URL.includes("COLE_AQUI") &&
@@ -128,13 +129,18 @@ async function pageInicio() {
   $("#btn-lista").onclick = gerarListaCompras;
 }
 
+// Cor das linhas alternadas: troque só aqui (ex.: secondary/25, secondary/40, secondary/60).
+const LISTRA = "odd:bg-white even:bg-secondary/40";
+const fmtDia = (iso) => iso.split("-").reverse().join("/");
+
 async function pageRecebimento(dataInicial = hojeISO()) {
   const variacoes = await getVariacoes();
-  const porCat = agrupar(variacoes, v => v.categoria);
   const porId = Object.fromEntries(variacoes.map(v => [v.id, v]));
+  let contadosNoDia = {};      // variacao_id -> quantidade já contada no dia escolhido
+  let mostrarContados = false;
 
   app.innerHTML = pageHeader("Contagem de alimentos", "Digite o que chegou. Entra no estoque na hora.") + `
-    <div class="flex flex-wrap items-end gap-4 mb-5">
+    <div class="flex flex-wrap items-end gap-4 mb-3">
       <label class="block">
         <span class="text-sm font-medium text-on-surface-variant">Dia da contagem</span>
         <input id="rec-data" type="date" value="${dataInicial}" class="mt-1 block rounded-md border-outline h-12 px-3">
@@ -142,6 +148,7 @@ async function pageRecebimento(dataInicial = hojeISO()) {
       <a href="#itens" class="inline-flex items-center gap-1 text-secondary font-medium h-12">
         <span class="material-symbols-outlined">add</span> Cadastrar um item novo</a>
     </div>
+    <div id="rec-dias" class="mb-5"></div>
     <div id="rec-feitas"></div>
     <div id="rec-grupos" class="space-y-5"></div>
     <div class="sticky bottom-0 bg-surface-ground pt-4 mt-6">
@@ -149,32 +156,58 @@ async function pageRecebimento(dataInicial = hojeISO()) {
         <span class="material-symbols-outlined">save</span> Salvar contagem</button>
     </div>`;
 
-  $("#rec-grupos").innerHTML = Object.entries(porCat).map(([cat, itens]) => card(`
-    <div class="p-5">
-      <h3 class="font-display font-semibold text-lg text-primary mb-3">${esc(cat)}</h3>
-      <div class="rounded-md overflow-hidden border border-outline-light">
-        ${itens.map(v => `<div class="flex items-center gap-3 px-3 py-2 odd:bg-white even:bg-secondary/40">
-          <div class="flex-1"><span class="font-medium">${esc(v.item)}</span>
-            <span class="text-on-surface-variant text-sm">· ${esc(embalagem(v))}</span></div>
-          <span class="text-sm text-on-surface-variant">tem <span data-tem="${v.id}">${fmtNum(v.estoque)}</span></span>
-          <input type="number" min="0" step="1" inputmode="numeric" data-var="${v.id}"
-            class="rec-input w-24 h-12 text-center rounded-md border-outline" placeholder="0">
-        </div>`).join("")}
-      </div>
-    </div>`)).join("");
+  // Dias que já têm contagem salva (os mais recentes), para achar fácil.
+  async function carregarDias() {
+    const { data: linhas, error } = await db.from("entradas").select("data").order("data", { ascending: false });
+    const box = $("#rec-dias");
+    if (error || !linhas.length) { box.innerHTML = ""; return; }
+    const porDia = {};
+    linhas.forEach(l => { porDia[l.data] = (porDia[l.data] || 0) + 1; });
+    const atual = $("#rec-data").value;
+    box.innerHTML = `<div class="text-sm font-medium text-on-surface-variant mb-2">Dias com contagem salva:</div>
+      <div class="flex flex-wrap gap-2">
+        ${Object.entries(porDia).slice(0, 12).map(([dia, n]) => `
+          <button data-dia="${dia}" class="rec-dia px-3 h-10 rounded-full border text-sm font-medium
+            ${dia === atual ? "bg-primary text-white border-primary" : "bg-surface border-outline text-primary hover:bg-surface-variant"}">
+            ${fmtDia(dia)} <span class="opacity-70">· ${n}</span></button>`).join("")}
+      </div>`;
+    box.querySelectorAll(".rec-dia").forEach(b => b.onclick = () => {
+      $("#rec-data").value = b.dataset.dia;
+      trocarDia();
+    });
+  }
 
-  $("#rec-salvar").onclick = async () => {
-    const data = $("#rec-data").value || hojeISO();
-    const linhas = [...document.querySelectorAll(".rec-input")]
-      .map(i => ({ variacao_id: Number(i.dataset.var), quantidade: Number(i.value) }))
-      .filter(l => l.quantidade > 0)
-      .map(l => ({ ...l, data }));
-    if (!linhas.length) return showToast("Digite ao menos uma quantidade.", "info");
-    const { error } = await db.from("entradas").insert(linhas);
-    if (error) return showToast("Erro ao salvar: " + error.message, "error");
-    showToast(`Contagem salva! ${linhas.length} item(ns) no estoque.`);
-    pageRecebimento(data);
-  };
+  // Lista de produtos para contar. Os já contados no dia ficam escondidos (dá para mostrar de novo).
+  function renderGrupos() {
+    const digitado = {};
+    document.querySelectorAll(".rec-input").forEach(i => { if (i.value) digitado[i.dataset.var] = i.value; });
+    const visiveis = variacoes.filter(v => mostrarContados || !contadosNoDia[v.id] || digitado[v.id]);
+    const escondidos = variacoes.length - visiveis.length;
+    const porCat = agrupar(visiveis, v => v.categoria);
+    const aviso = Object.keys(contadosNoDia).length ? `
+      <div class="flex flex-wrap items-center gap-3 bg-success-container text-on-success-container px-4 py-3 rounded-md text-sm">
+        <span class="material-symbols-outlined">check_circle</span>
+        <span class="flex-1">${mostrarContados ? "Mostrando todos os produtos, inclusive os já contados neste dia."
+          : `${escondidos} produto(s) já contado(s) neste dia estão escondidos.`}</span>
+        <button id="rec-toggle" class="font-semibold underline">${mostrarContados ? "Esconder os já contados" : "Mostrar todos"}</button>
+      </div>` : "";
+    $("#rec-grupos").innerHTML = aviso + (visiveis.length ? Object.entries(porCat).map(([cat, itens]) => card(`
+      <div class="p-5">
+        <h3 class="font-display font-semibold text-lg text-primary mb-3">${esc(cat)}</h3>
+        <div class="rounded-md overflow-hidden border border-outline-light">
+          ${itens.map(v => `<div class="flex items-center gap-3 px-3 py-2 ${LISTRA}">
+            <div class="flex-1"><span class="font-medium">${esc(v.item)}</span>
+              <span class="text-on-surface-variant text-sm">· ${esc(embalagem(v))}</span>
+              ${contadosNoDia[v.id] ? `<span class="ml-1 text-xs font-semibold text-on-success-container bg-success-container px-2 py-0.5 rounded-full">já contou ${fmtNum(contadosNoDia[v.id])}</span>` : ""}</div>
+            <span class="text-sm text-on-surface-variant">tem <span data-tem="${v.id}">${fmtNum(v.estoque)}</span></span>
+            <input type="number" min="0" step="1" inputmode="numeric" data-var="${v.id}" value="${esc(digitado[v.id] || "")}"
+              class="rec-input w-24 h-12 text-center rounded-md border-outline" placeholder="0">
+          </div>`).join("")}
+        </div>
+      </div>`)).join("") : card(`<div class="p-5 text-on-surface-variant">Todos os produtos já foram contados neste dia. 🎉</div>`));
+    const tg = $("#rec-toggle");
+    if (tg) tg.onclick = () => { mostrarContados = !mostrarContados; renderGrupos(); };
+  }
 
   // Lista do que já foi contado no dia escolhido, com botão de excluir.
   // Ao excluir, o próprio banco tira a quantidade do estoque (trigger em entradas).
@@ -185,6 +218,9 @@ async function pageRecebimento(dataInicial = hojeISO()) {
       .select("id,quantidade,variacao_id, variacoes(tamanho,unidade, itens(nome))")
       .eq("data", dia).order("criado_em", { ascending: false });
     if (error) { box.innerHTML = ""; return showToast("Erro ao carregar a contagem: " + error.message, "error"); }
+    contadosNoDia = {};
+    ents.forEach(e => { contadosNoDia[e.variacao_id] = (contadosNoDia[e.variacao_id] || 0) + Number(e.quantidade); });
+    renderGrupos();
     if (!ents.length) { box.innerHTML = ""; return; }
     const nomeDe = e => `${e.variacoes?.itens?.nome || ""} ${e.variacoes ? embalagem(e.variacoes) : ""}`;
     ents.sort((a, b) => nomeDe(a).localeCompare(nomeDe(b)));
@@ -194,7 +230,7 @@ async function pageRecebimento(dataInicial = hojeISO()) {
         Já contado neste dia <span class="text-on-surface-variant text-base font-sans font-normal">(${ents.length} linhas · toque para ver e corrigir)</span></summary>
       <p class="text-on-surface-variant text-sm my-3">Contou errado? Exclua a linha e digite a quantidade certa de novo lá embaixo.</p>
       <div class="rounded-md overflow-hidden border border-outline-light">
-        ${ents.map(e => `<div class="flex items-center gap-3 px-3 py-2 odd:bg-white even:bg-secondary/40">
+        ${ents.map(e => `<div class="flex items-center gap-3 px-3 py-2 ${LISTRA}">
           <div class="flex-1"><span class="font-medium">${esc(e.variacoes?.itens?.nome || "Item")}</span>
             <span class="text-on-surface-variant text-sm">${e.variacoes ? "· " + esc(embalagem(e.variacoes)) : ""}</span></div>
           <span class="font-semibold w-12 text-right">${fmtNum(e.quantidade)}</span>
@@ -212,17 +248,35 @@ async function pageRecebimento(dataInicial = hojeISO()) {
       const { error } = await db.from("entradas").delete().eq("id", e.id);
       if (error) { btn.disabled = false; return showToast("Erro ao excluir: " + error.message, "error"); }
       const v = porId[e.variacao_id];
-      if (v) {
-        v.estoque -= Number(e.quantidade);
-        const tem = document.querySelector(`[data-tem="${v.id}"]`);
-        if (tem) tem.textContent = fmtNum(v.estoque);
-      }
+      if (v) v.estoque -= Number(e.quantidade);
       showToast("Linha excluída e estoque corrigido.");
       carregarFeitas();
+      carregarDias();
     });
   }
-  $("#rec-data").onchange = carregarFeitas;
-  carregarFeitas();
+
+  function trocarDia() {
+    mostrarContados = false;
+    carregarFeitas();
+    carregarDias();
+  }
+
+  $("#rec-salvar").onclick = async () => {
+    const data = $("#rec-data").value || hojeISO();
+    const linhas = [...document.querySelectorAll(".rec-input")]
+      .map(i => ({ variacao_id: Number(i.dataset.var), quantidade: Number(i.value) }))
+      .filter(l => l.quantidade > 0)
+      .map(l => ({ ...l, data }));
+    if (!linhas.length) return showToast("Digite ao menos uma quantidade.", "info");
+    const { error } = await db.from("entradas").insert(linhas);
+    if (error) return showToast("Erro ao salvar: " + error.message, "error");
+    showToast(`Contagem salva! ${linhas.length} item(ns) no estoque.`);
+    pageRecebimento(data);
+  };
+
+  $("#rec-data").onchange = trocarDia;
+  renderGrupos();
+  trocarDia();
 }
 
 async function pageMontagem() {
