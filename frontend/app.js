@@ -134,8 +134,6 @@ const fmtDia = (iso) => iso.split("-").reverse().join("/");
 async function pageRecebimento(dataInicial = hojeISO()) {
   const variacoes = await getVariacoes();
   const porId = Object.fromEntries(variacoes.map(v => [v.id, v]));
-  let contadosNoDia = {};      // variacao_id -> quantidade já contada no dia escolhido
-  let mostrarContados = false;
 
   app.innerHTML = pageHeader("Contagem de alimentos", "Digite o que chegou. Entra no estoque na hora.") + `
     <div class="flex flex-wrap items-end gap-4 mb-3">
@@ -175,36 +173,25 @@ async function pageRecebimento(dataInicial = hojeISO()) {
     });
   }
 
-  // Lista de produtos para contar. Os já contados no dia ficam escondidos (dá para mostrar de novo).
+  // Lista de todos os produtos para digitar a contagem nova.
   function renderGrupos() {
     const digitado = {};
     document.querySelectorAll(".rec-input").forEach(i => { if (i.value) digitado[i.dataset.var] = i.value; });
-    const visiveis = variacoes.filter(v => mostrarContados || !contadosNoDia[v.id] || digitado[v.id]);
-    const escondidos = variacoes.length - visiveis.length;
-    const porCat = agrupar(visiveis, v => v.categoria);
-    const aviso = Object.keys(contadosNoDia).length ? `
-      <div class="flex flex-wrap items-center gap-3 bg-success-container text-on-success-container px-4 py-3 rounded-md text-sm">
-        <span class="material-symbols-outlined">check_circle</span>
-        <span class="flex-1">${mostrarContados ? "Mostrando todos os produtos, inclusive os já contados neste dia."
-          : `${escondidos} produto(s) já contado(s) neste dia estão escondidos.`}</span>
-        <button id="rec-toggle" class="font-semibold underline">${mostrarContados ? "Esconder os já contados" : "Mostrar todos"}</button>
-      </div>` : "";
-    $("#rec-grupos").innerHTML = aviso + (visiveis.length ? Object.entries(porCat).map(([cat, itens]) => card(`
+    const porCat = agrupar(variacoes, v => v.categoria);
+    $("#rec-grupos").innerHTML = `<h2 class="font-display font-semibold text-xl text-primary">Digitar contagem nova</h2>` +
+      Object.entries(porCat).map(([cat, itens]) => card(`
       <div class="p-5">
         <h3 class="font-display font-semibold text-lg text-primary mb-3">${esc(cat)}</h3>
         <div class="rounded-md overflow-hidden border border-outline-light">
           ${itens.map(v => `<div class="flex items-center gap-3 px-3 py-2 ${LISTRA}">
             <div class="flex-1"><span class="font-medium">${esc(v.item)}</span>
-              <span class="text-on-surface-variant text-sm">· ${esc(embalagem(v))}</span>
-              ${contadosNoDia[v.id] ? `<span class="ml-1 text-xs font-semibold text-on-success-container bg-success-container px-2 py-0.5 rounded-full">já contou ${fmtNum(contadosNoDia[v.id])}</span>` : ""}</div>
-            <span class="text-sm text-on-surface-variant">tem <span data-tem="${v.id}">${fmtNum(v.estoque)}</span></span>
+              <span class="text-on-surface-variant text-sm">· ${esc(embalagem(v))}</span></div>
+            <span class="text-sm text-on-surface-variant">estoque hoje: <b>${fmtNum(v.estoque)}</b></span>
             <input type="number" min="0" step="1" inputmode="numeric" data-var="${v.id}" value="${esc(digitado[v.id] || "")}"
               class="rec-input w-24 h-12 text-center rounded-md border-outline" placeholder="0">
           </div>`).join("")}
         </div>
-      </div>`)).join("") : card(`<div class="p-5 text-on-surface-variant">Todos os produtos já foram contados neste dia. 🎉</div>`));
-    const tg = $("#rec-toggle");
-    if (tg) tg.onclick = () => { mostrarContados = !mostrarContados; renderGrupos(); };
+      </div>`)).join("");
   }
 
   // Lista do que já foi contado no dia escolhido, com botão de excluir.
@@ -216,16 +203,12 @@ async function pageRecebimento(dataInicial = hojeISO()) {
       .select("id,quantidade,variacao_id, variacoes(tamanho,unidade, itens(nome))")
       .eq("data", dia).order("criado_em", { ascending: false });
     if (error) { box.innerHTML = ""; return showToast("Erro ao carregar a contagem: " + error.message, "error"); }
-    contadosNoDia = {};
-    ents.forEach(e => { contadosNoDia[e.variacao_id] = (contadosNoDia[e.variacao_id] || 0) + Number(e.quantidade); });
-    renderGrupos();
     if (!ents.length) { box.innerHTML = ""; return; }
     const nomeDe = e => `${e.variacoes?.itens?.nome || ""} ${e.variacoes ? embalagem(e.variacoes) : ""}`;
     ents.sort((a, b) => nomeDe(a).localeCompare(nomeDe(b)));
-    const aberto = box.querySelector("details")?.open ? "open" : "";
-    box.innerHTML = card(`<details class="p-5" ${aberto}>
-      <summary class="cursor-pointer font-display font-semibold text-lg text-primary">
-        Já contado neste dia <span class="text-on-surface-variant text-base font-sans font-normal">(${ents.length} linhas · toque para ver e corrigir)</span></summary>
+    box.innerHTML = card(`<div class="p-5">
+      <h2 class="font-display font-semibold text-xl text-primary">
+        Contagem salva no dia ${fmtDia(dia)} <span class="text-on-surface-variant text-base font-sans font-normal">(${ents.length} linhas)</span></h2>
       <p class="text-on-surface-variant text-sm my-3">Contou errado? Exclua a linha e digite a quantidade certa de novo lá embaixo.</p>
       <div class="rounded-md overflow-hidden border border-outline-light">
         ${ents.map(e => `<div class="flex items-center gap-3 px-3 py-2 ${LISTRA}">
@@ -237,7 +220,7 @@ async function pageRecebimento(dataInicial = hojeISO()) {
             <span class="material-symbols-outlined">delete</span></button>
         </div>`).join("")}
       </div>
-    </details>`, "mb-5");
+    </div>`, "mb-5");
     box.querySelectorAll(".rec-del").forEach(btn => btn.onclick = async () => {
       const e = ents.find(x => x.id === Number(btn.dataset.del));
       const nome = e.variacoes?.itens?.nome || "este item";
@@ -248,13 +231,13 @@ async function pageRecebimento(dataInicial = hojeISO()) {
       const v = porId[e.variacao_id];
       if (v) v.estoque -= Number(e.quantidade);
       showToast("Linha excluída e estoque corrigido.");
+      renderGrupos();
       carregarFeitas();
       carregarDias();
     });
   }
 
   function trocarDia() {
-    mostrarContados = false;
     carregarFeitas();
     carregarDias();
   }
@@ -747,3 +730,4 @@ $("#backdrop")?.addEventListener("click", fecharMenuMobile);
 window.addEventListener("hashchange", router);
 window.addEventListener("DOMContentLoaded", router);
 router();
+
