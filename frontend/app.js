@@ -130,21 +130,44 @@ async function pageInicio() {
 // Cor das linhas alternadas: troque só aqui (ex.: secondary/25, secondary/40, secondary/60).
 const LISTRA = "odd:bg-white even:bg-secondary/40";
 const fmtDia = (iso) => iso.split("-").reverse().join("/");
+const fmtDiaLongo = (iso) => new Date(iso + "T12:00:00").toLocaleDateString("pt-BR",
+  { weekday: "long", day: "2-digit", month: "long", year: "numeric" });
+// Faz o ícone nativo do calendário cobrir o campo todo (clicar em qualquer lugar abre o calendário).
+const CAL_CHEIO = "[&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 " +
+  "[&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:h-full " +
+  "[&::-webkit-calendar-picker-indicator]:opacity-0 [&::-webkit-calendar-picker-indicator]:cursor-pointer";
 
 async function pageRecebimento(dataInicial = hojeISO()) {
   const variacoes = await getVariacoes();
   const porId = Object.fromEntries(variacoes.map(v => [v.id, v]));
 
   app.innerHTML = pageHeader("Contagem de alimentos", "Digite o que chegou. Entra no estoque na hora.") + `
-    <div class="flex flex-wrap items-end gap-4 mb-3">
-      <label class="block">
-        <span class="text-sm font-medium text-on-surface-variant">Dia da contagem</span>
-        <input id="rec-data" type="date" value="${dataInicial}" class="mt-1 block rounded-md border-outline h-12 px-3">
-      </label>
-      <a href="#itens" class="inline-flex items-center gap-1 text-secondary font-medium h-12">
-        <span class="material-symbols-outlined">add</span> Cadastrar um item novo</a>
-    </div>
-    <div id="rec-dias" class="mb-5"></div>
+    ${card(`<div class="p-5 grid gap-5 sm:grid-cols-2">
+      <div>
+        <span class="block text-sm font-semibold text-on-surface-variant mb-2">Dia da contagem</span>
+        <div class="relative">
+          <span class="material-symbols-outlined absolute z-10 left-3 top-1/2 -translate-y-1/2 text-secondary pointer-events-none">calendar_month</span>
+          <input id="rec-data" type="date" value="${dataInicial}"
+            class="relative w-full h-14 pl-12 pr-10 rounded-lg border-2 border-outline-light bg-surface-ground
+                   font-semibold text-lg text-primary cursor-pointer focus:border-secondary focus:ring-0 ${CAL_CHEIO}">
+          <span class="material-symbols-outlined absolute z-10 right-3 top-1/2 -translate-y-1/2 text-on-surface-variant pointer-events-none">expand_more</span>
+        </div>
+        <p id="rec-data-longa" class="text-sm text-on-surface-variant mt-2 first-letter:uppercase"></p>
+      </div>
+      <div>
+        <span class="block text-sm font-semibold text-on-surface-variant mb-2">Ver contagem de outro dia</span>
+        <div class="relative">
+          <span class="material-symbols-outlined absolute z-10 left-3 top-1/2 -translate-y-1/2 text-secondary pointer-events-none">history</span>
+          <select id="rec-dias" class="w-full h-14 pl-12 pr-10 rounded-lg border-2 border-outline-light bg-surface-ground
+                   font-semibold text-primary cursor-pointer appearance-none bg-none focus:border-secondary focus:ring-0">
+            <option value="">Carregando…</option>
+          </select>
+          <span class="material-symbols-outlined absolute z-10 right-3 top-1/2 -translate-y-1/2 text-on-surface-variant pointer-events-none">expand_more</span>
+        </div>
+        <a href="#itens" class="inline-flex items-center gap-1 text-secondary font-medium text-sm mt-2">
+          <span class="material-symbols-outlined text-base">add</span> Cadastrar um item novo</a>
+      </div>
+    </div>`, "mb-5")}
     <div id="rec-feitas"></div>
     <div id="rec-grupos" class="space-y-5"></div>
     <div class="sticky bottom-0 bg-surface-ground pt-4 mt-6">
@@ -152,25 +175,18 @@ async function pageRecebimento(dataInicial = hojeISO()) {
         <span class="material-symbols-outlined">save</span> Salvar contagem</button>
     </div>`;
 
-  // Dias que já têm contagem salva (os mais recentes), para achar fácil.
+  // Filtro (lista com seta) dos dias que já têm contagem salva.
   async function carregarDias() {
     const { data: linhas, error } = await db.from("entradas").select("data").order("data", { ascending: false });
-    const box = $("#rec-dias");
-    if (error || !linhas.length) { box.innerHTML = ""; return; }
+    const sel = $("#rec-dias");
+    if (error) { sel.innerHTML = `<option value="">Não consegui carregar os dias</option>`; return; }
     const porDia = {};
-    linhas.forEach(l => { porDia[l.data] = (porDia[l.data] || 0) + 1; });
+    (linhas || []).forEach(l => { porDia[l.data] = (porDia[l.data] || 0) + 1; });
     const atual = $("#rec-data").value;
-    box.innerHTML = `<div class="text-sm font-medium text-on-surface-variant mb-2">Dias com contagem salva:</div>
-      <div class="flex flex-wrap gap-2">
-        ${Object.entries(porDia).slice(0, 12).map(([dia, n]) => `
-          <button data-dia="${dia}" class="rec-dia px-3 h-10 rounded-full border text-sm font-medium
-            ${dia === atual ? "bg-primary text-white border-primary" : "bg-surface border-outline text-primary hover:bg-surface-variant"}">
-            ${fmtDia(dia)} <span class="opacity-70">· ${n}</span></button>`).join("")}
-      </div>`;
-    box.querySelectorAll(".rec-dia").forEach(b => b.onclick = () => {
-      $("#rec-data").value = b.dataset.dia;
-      trocarDia();
-    });
+    const dias = Object.entries(porDia);
+    sel.innerHTML = !dias.length ? `<option value="">Nenhuma contagem salva ainda</option>` :
+      `<option value="" ${porDia[atual] ? "" : "selected"}>Escolha um dia…</option>` +
+      dias.map(([dia, n]) => `<option value="${dia}" ${dia === atual ? "selected" : ""}>${fmtDia(dia)} · ${n} ${n === 1 ? "item" : "itens"}</option>`).join("");
   }
 
   // Lista de todos os produtos para digitar a contagem nova.
@@ -209,35 +225,87 @@ async function pageRecebimento(dataInicial = hojeISO()) {
     box.innerHTML = card(`<div class="p-5">
       <h2 class="font-display font-semibold text-xl text-primary">
         Contagem salva no dia ${fmtDia(dia)} <span class="text-on-surface-variant text-base font-sans font-normal">(${ents.length} linhas)</span></h2>
-      <p class="text-on-surface-variant text-sm my-3">Contou errado? Exclua a linha e digite a quantidade certa de novo lá embaixo.</p>
+      <p class="text-on-surface-variant text-sm my-3">Contou errado? Toque na lixeira da linha para corrigir o valor ou apagar.</p>
       <div class="rounded-md overflow-hidden border border-outline-light">
         ${ents.map(e => `<div class="flex items-center gap-3 px-3 py-2 ${LISTRA}">
           <div class="flex-1"><span class="font-medium">${esc(e.variacoes?.itens?.nome || "Item")}</span>
             <span class="text-on-surface-variant text-sm">${e.variacoes ? "· " + esc(embalagem(e.variacoes)) : ""}</span></div>
           <span class="font-semibold w-12 text-right">${fmtNum(e.quantidade)}</span>
-          <button data-del="${e.id}" title="Excluir esta linha"
+          <button data-del="${e.id}" title="Corrigir ou apagar esta linha"
             class="rec-del w-12 h-12 flex items-center justify-center rounded-md text-error hover:bg-error-container">
             <span class="material-symbols-outlined">delete</span></button>
         </div>`).join("")}
       </div>
     </div>`, "mb-5");
-    box.querySelectorAll(".rec-del").forEach(btn => btn.onclick = async () => {
-      const e = ents.find(x => x.id === Number(btn.dataset.del));
-      const nome = e.variacoes?.itens?.nome || "este item";
-      if (!confirm(`Excluir ${fmtNum(e.quantidade)} de ${nome}? Essa quantidade sai do estoque.`)) return;
-      btn.disabled = true;
-      const { error } = await db.from("entradas").delete().eq("id", e.id);
-      if (error) { btn.disabled = false; return showToast("Erro ao excluir: " + error.message, "error"); }
-      const v = porId[e.variacao_id];
-      if (v) v.estoque -= Number(e.quantidade);
-      showToast("Linha excluída e estoque corrigido.");
-      renderGrupos();
-      carregarFeitas();
-      carregarDias();
+    box.querySelectorAll(".rec-del").forEach(btn => btn.onclick = () =>
+      abrirCorrecao(ents.find(x => x.id === Number(btn.dataset.del)), dia));
+  }
+
+  // Janela para corrigir uma linha: apaga a linha errada e, se quiser, salva o valor certo no lugar.
+  // O banco ajusta o estoque sozinho (tira o valor antigo ao apagar e soma o novo ao incluir).
+  function abrirCorrecao(e, dia) {
+    const nome = e.variacoes?.itens?.nome || "Item";
+    const emb = e.variacoes ? embalagem(e.variacoes) : "";
+    const antigo = Number(e.quantidade);
+    openModal("Corrigir contagem", `
+      <p class="text-on-surface-variant">${esc(nome)} <span class="text-sm">· ${esc(emb)}</span> — dia ${fmtDia(dia)}</p>
+      <p class="mt-1">Foi salvo: <b class="text-primary text-lg">${fmtNum(antigo)}</b></p>
+      <label class="block mt-5">
+        <span class="text-sm font-semibold text-on-surface-variant">Qual é o valor certo?</span>
+        <input id="cor-valor" type="number" min="1" step="1" inputmode="numeric" placeholder="Digite o valor certo"
+          class="mt-2 w-full h-14 px-4 rounded-lg border-2 border-outline-light text-center text-2xl font-bold text-primary focus:border-secondary focus:ring-0">
+      </label>
+      <div class="grid gap-3 mt-6">
+        <button id="cor-salvar" class="h-14 rounded-md bg-accent-green text-white font-semibold flex items-center justify-center gap-2 hover:opacity-90">
+          <span class="material-symbols-outlined">check</span> Salvar valor certo</button>
+        <button id="cor-apagar" class="h-14 rounded-md border-2 border-error text-error font-semibold flex items-center justify-center gap-2 hover:bg-error-container">
+          <span class="material-symbols-outlined">delete</span> Só apagar, sem colocar valor</button>
+        <button id="cor-cancelar" class="h-12 rounded-md text-on-surface-variant font-medium hover:bg-surface-variant">Cancelar</button>
+      </div>`, () => {
+      const inp = $("#cor-valor");
+      setTimeout(() => inp.focus(), 50);
+      $("#cor-cancelar").onclick = closeModal;
+
+      const corrigir = async (novo) => {
+        document.querySelectorAll("#modal-root button").forEach(b => b.disabled = true);
+        const del = await db.from("entradas").delete().eq("id", e.id);
+        if (del.error) {
+          document.querySelectorAll("#modal-root button").forEach(b => b.disabled = false);
+          return showToast("Erro ao corrigir: " + del.error.message, "error");
+        }
+        const v = porId[e.variacao_id];
+        if (v) v.estoque -= antigo;
+        if (novo > 0) {
+          const ins = await db.from("entradas").insert({ data: dia, variacao_id: e.variacao_id, quantidade: novo });
+          if (ins.error) {
+            showToast(`A linha errada foi apagada, mas o valor novo não salvou (${ins.error.message}). Digite ${novo} de novo na contagem.`, "error");
+          } else {
+            if (v) v.estoque += novo;
+            showToast(`Corrigido: ${nome} agora é ${fmtNum(novo)}.`);
+          }
+        } else {
+          showToast(`${nome} apagado da contagem do dia ${fmtDia(dia)}.`);
+        }
+        closeModal();
+        renderGrupos();
+        carregarFeitas();
+        carregarDias();
+      };
+
+      $("#cor-salvar").onclick = () => {
+        const novo = Number(inp.value);
+        if (!inp.value || !(novo > 0)) { inp.focus(); return showToast("Digite o valor certo, ou use \"Só apagar\".", "info"); }
+        if (novo === antigo) { closeModal(); return showToast("O valor é o mesmo, nada mudou.", "info"); }
+        corrigir(novo);
+      };
+      inp.onkeydown = (ev) => { if (ev.key === "Enter") $("#cor-salvar").click(); };
+      $("#cor-apagar").onclick = () => corrigir(0);
     });
   }
 
   function trocarDia() {
+    const d = $("#rec-data").value;
+    $("#rec-data-longa").textContent = d ? fmtDiaLongo(d) : "";
     carregarFeitas();
     carregarDias();
   }
@@ -256,6 +324,12 @@ async function pageRecebimento(dataInicial = hojeISO()) {
   };
 
   $("#rec-data").onchange = trocarDia;
+  $("#rec-data").onclick = (ev) => { try { ev.target.showPicker(); } catch (_) {} };
+  $("#rec-dias").onchange = (ev) => {
+    if (!ev.target.value) return;
+    $("#rec-data").value = ev.target.value;
+    trocarDia();
+  };
   renderGrupos();
   trocarDia();
 }
@@ -351,7 +425,7 @@ async function pageEstoque() {
   const variacoes = await getVariacoes();
   app.innerHTML = pageHeader("Estoque") + `
     <div class="relative mb-5 max-w-md">
-      <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant">search</span>
+      <span class="material-symbols-outlined absolute z-10 left-3 top-1/2 -translate-y-1/2 text-on-surface-variant">search</span>
       <input id="est-busca" type="text" placeholder="Buscar item…" class="w-full h-12 pl-11 pr-4 rounded-md border-outline">
     </div>
     <div id="est-lista"></div>`;
@@ -730,4 +804,3 @@ $("#backdrop")?.addEventListener("click", fecharMenuMobile);
 window.addEventListener("hashchange", router);
 window.addEventListener("DOMContentLoaded", router);
 router();
-
