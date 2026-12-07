@@ -416,14 +416,37 @@ async function pageRecebimento(dataInicial = hojeISO()) {
 
 async function pageMontagem() {
   const data = (location.hash.split("?")[1] && new URLSearchParams(location.hash.split("?")[1]).get("d")) || hojeISO();
-  const [tipos, esperadas, mont] = await Promise.all([
+  const [tipos, esperadas, mont, hist] = await Promise.all([
     getTiposCesta(),
     db.from("v_cestas_esperadas").select("*"),
     db.from("montagens").select("tipo_cesta_id,quantidade").eq("data", data),
+    db.from("montagens").select("data,quantidade,tipo_cesta_id, tipos_cesta(nome)").order("data", { ascending: false }),
   ]);
   const espMap = Object.fromEntries((esperadas.data || []).map(e => [e.tipo_cesta_id, Number(e.esperadas)]));
   const montMap = {};
   (mont.data || []).forEach(m => { montMap[m.tipo_cesta_id] = (montMap[m.tipo_cesta_id] || 0) + m.quantidade; });
+
+  const histAgg = {};
+  (hist.data || []).forEach(m => {
+    const k = m.data + "|" + m.tipo_cesta_id;
+    if (!histAgg[k]) histAgg[k] = { data: m.data, tipoId: m.tipo_cesta_id, nome: m.tipos_cesta?.nome || "?", total: 0 };
+    histAgg[k].total += m.quantidade;
+  });
+  const histList = Object.values(histAgg);
+  const brData = (iso) => iso.split("-").reverse().join("/");
+  const histCard = card(`<div class="p-5">
+    <h3 class="font-display font-semibold text-lg text-primary mb-1">Histórico de montagens</h3>
+    <p class="text-on-surface-variant text-sm mb-3">Tudo que já foi montado. "Desfazer" devolve os itens ao estoque.</p>
+    ${histList.length ? `<div class="space-y-2">
+      ${histList.map(h => `<div class="flex items-center gap-3 border-b border-outline-light/60 py-2">
+        ${seloCesta(h.nome)}
+        <div class="flex-1"><span class="font-medium">${h.total} cesta(s) ${esc(h.nome)}</span>
+          <span class="text-sm text-on-surface-variant">· ${brData(h.data)}</span></div>
+        <button class="mt-undo text-error hover:opacity-80 text-sm font-medium flex items-center gap-1" data-data="${h.data}" data-tipo="${h.tipoId}" data-nome="${esc(h.nome)}">
+          <span class="material-symbols-outlined text-base">undo</span> Desfazer</button>
+      </div>`).join("")}
+    </div>` : `<p class="text-on-surface-variant text-sm">Nenhuma cesta montada ainda.</p>`}
+  </div>`, "mt-5");
 
   const coresCard = { P: "accent-green", M: "accent-blue", G: "error" };
 
@@ -475,7 +498,16 @@ async function pageMontagem() {
           </div>
         </div>`);
       }).join("")}
-    </div>`;
+    </div>
+    ${histCard}`;
+
+  document.querySelectorAll(".mt-undo").forEach(btn => btn.onclick = async () => {
+    if (!confirm(`Desfazer as cestas ${btn.dataset.nome} de ${btn.dataset.data.split("-").reverse().join("/")}? Os itens voltam ao estoque.`)) return;
+    const { error } = await db.from("montagens").delete().eq("data", btn.dataset.data).eq("tipo_cesta_id", Number(btn.dataset.tipo));
+    if (error) return showToast("Erro: " + error.message, "error");
+    showToast("Montagem desfeita. Estoque devolvido.");
+    pageMontagem();
+  });
 
   ativarCalendario("mt-data", { legenda: "dia com montagem" });
   $("#mt-data").onchange = (e) => { location.hash = `#montagem?d=${e.target.value}`; };
@@ -619,7 +651,7 @@ async function pageFamilias() {
 async function pageItens() {
   const [categorias, { data: itens }] = await Promise.all([
     getCategorias(),
-    db.from("itens").select("id,nome,vai_na_cesta,ativo, categorias(nome), variacoes(tamanho,unidade)").order("nome"),
+    db.from("itens").select("id,nome,vai_na_cesta,ativo, categorias(nome), variacoes(id,tamanho,unidade)").order("nome"),
   ]);
 
   app.innerHTML = pageHeader("Itens", "Cadastre novos tipos de alimento ou higiene.") + `
@@ -661,6 +693,8 @@ async function pageItens() {
             ${i.vai_na_cesta
               ? `<span class="text-xs bg-success-container text-on-success-container px-2 py-0.5 rounded-full whitespace-nowrap">vai na cesta</span>`
               : `<span class="text-xs bg-surface-variant text-on-surface-variant px-2 py-0.5 rounded-full whitespace-nowrap">só contabiliza</span>`}
+            <button class="item-edit text-on-surface-variant hover:text-primary p-1" data-id="${i.id}" title="Editar item">
+              <span class="material-symbols-outlined">edit</span></button>
           </div>`).join("") || `<p class="text-on-surface-variant">Nenhum item ainda.</p>`}
         </div>
       </div>`)}
@@ -695,6 +729,82 @@ async function pageItens() {
     showToast(existente ? `Tamanho adicionado a ${nome}!` : "Item cadastrado!");
     pageItens();
   };
+
+  document.querySelectorAll(".item-edit").forEach(b => b.onclick = () => editItem(Number(b.dataset.id)));
+}
+
+async function editItem(id) {
+  const { data: item } = await db.from("itens")
+    .select("id,nome,vai_na_cesta, categorias(nome), variacoes(id,tamanho,unidade)").eq("id", id).single();
+  if (!item) return showToast("Item não encontrado.", "error");
+
+  const vars = (item.variacoes || []).slice().sort((a, b) => a.tamanho - b.tamanho);
+  const varIds = vars.map(v => v.id);
+  let usados = new Set();
+  if (varIds.length) {
+    const { data: ci } = await db.from("cesta_itens").select("variacao_id").in("variacao_id", varIds);
+    usados = new Set((ci || []).map(r => r.variacao_id));
+  }
+
+  openModal(`Editar: ${item.nome}`, `
+    <div class="space-y-4">
+      <label class="block"><span class="text-sm font-medium">Nome</span>
+        <input id="ed-nome" value="${esc(item.nome)}" class="mt-1 w-full h-12 px-3 rounded-md border-outline"></label>
+      <label class="flex items-center justify-between gap-3 bg-surface-variant/40 px-4 py-3 rounded-md cursor-pointer">
+        <span class="font-medium">Vai na cesta?</span>
+        <input id="ed-vnc" type="checkbox" ${item.vai_na_cesta ? "checked" : ""} class="w-6 h-6 rounded text-accent-green">
+      </label>
+      <button id="ed-salvar" class="w-full bg-secondary text-white font-semibold h-12 rounded-md hover:opacity-90">Salvar alterações</button>
+
+      <div>
+        <div class="text-sm font-medium mb-2">Tamanhos</div>
+        <div class="space-y-2">
+          ${vars.length ? vars.map(v => `<div class="flex items-center gap-2 border border-outline-light rounded-md px-3 py-2">
+            <span class="flex-1">${esc(fmtNum(v.tamanho) + " " + v.unidade)}
+              ${usados.has(v.id) ? `<span class="text-xs text-on-surface-variant">(usado em cesta)</span>` : ""}</span>
+            <button class="ed-del-var text-error hover:opacity-80 p-1" data-vid="${v.id}" data-lbl="${esc(fmtNum(v.tamanho) + " " + v.unidade)}" data-usado="${usados.has(v.id) ? 1 : 0}" title="Apagar tamanho">
+              <span class="material-symbols-outlined">delete</span></button>
+          </div>`).join("") : `<p class="text-on-surface-variant text-sm">Sem tamanhos.</p>`}
+        </div>
+      </div>
+
+      <div class="pt-2 border-t border-outline-light">
+        <button id="ed-del-item" class="w-full text-error border border-error/40 font-semibold h-11 rounded-md hover:bg-error-container">Apagar o item inteiro</button>
+      </div>
+    </div>`, () => {
+    $("#ed-salvar").onclick = async () => {
+      const nome = $("#ed-nome").value.trim();
+      if (!nome) return showToast("O nome não pode ficar vazio.", "info");
+      const { error } = await db.from("itens").update({ nome, vai_na_cesta: $("#ed-vnc").checked }).eq("id", id);
+      if (error) return showToast("Erro: " + error.message, "error");
+      closeModal(); showToast("Item atualizado!"); pageItens();
+    };
+
+    document.querySelectorAll(".ed-del-var").forEach(b => b.onclick = async () => {
+      const vid = Number(b.dataset.vid), lbl = b.dataset.lbl, usado = b.dataset.usado === "1";
+      if (!confirm(usado
+        ? `Apagar o tamanho ${lbl}? Ele está na composição de alguma cesta e também será removido de lá.`
+        : `Apagar o tamanho ${lbl}?`)) return;
+      await db.from("cesta_itens").delete().eq("variacao_id", vid);
+      await db.from("entradas").delete().eq("variacao_id", vid);
+      const { error } = await db.from("variacoes").delete().eq("id", vid);
+      if (error) return showToast("Erro: " + error.message, "error");
+      showToast(`Tamanho ${lbl} apagado.`);
+      editItem(id);
+    });
+
+    $("#ed-del-item").onclick = async () => {
+      if (!confirm(`Apagar o item "${item.nome}" e todos os seus tamanhos? Isso também remove ele das cestas.`)) return;
+      if (varIds.length) {
+        await db.from("cesta_itens").delete().in("variacao_id", varIds);
+        await db.from("entradas").delete().in("variacao_id", varIds);
+        await db.from("variacoes").delete().in("id", varIds);
+      }
+      const { error } = await db.from("itens").delete().eq("id", id);
+      if (error) return showToast("Erro: " + error.message, "error");
+      closeModal(); showToast(`Item "${item.nome}" apagado.`); pageItens();
+    };
+  });
 }
 
 function agrupar(arr, keyFn) {
