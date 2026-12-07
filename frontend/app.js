@@ -1,5 +1,4 @@
-
- const LIMITE_ESTOQUE_BAIXO = 5;
+const LIMITE_ESTOQUE_BAIXO = 5;
 
 let db = null;
 const configOk = SUPABASE_URL && !SUPABASE_URL.includes("COLE_AQUI") &&
@@ -88,10 +87,10 @@ async function pageInicio() {
 
   app.innerHTML = pageHeader("Início", dataHoje()) + `
     <div class="mb-6">
-      <button id="btn-lista" class="bg-accent-orange text-white font-semibold px-6 h-14 rounded-md shadow hover:opacity-90 flex items-center gap-2">
-        <span class="material-symbols-outlined">picture_as_pdf</span> Gerar lista de compras
-      </button>
-      <p class="text-on-surface-variant text-sm mt-2">PDF com o que falta comprar pras cestas do mês.</p>
+      <a href="#compras" class="inline-flex bg-accent-orange text-white font-semibold px-6 h-14 rounded-md shadow hover:opacity-90 items-center gap-2">
+        <span class="material-symbols-outlined">shopping_cart</span> Ver lista de compras
+      </a>
+      <p class="text-on-surface-variant text-sm mt-2">O que falta comprar pras cestas do mês (dá pra gerar o PDF lá).</p>
     </div>
     <div class="grid gap-5 sm:grid-cols-2">
       ${card(`<div class="p-5">
@@ -126,7 +125,6 @@ async function pageInicio() {
           ${esc(v.item)} <span class="opacity-70">(${esc(embalagem(v))})</span> · ${fmtNum(v.estoque)}</span>`).join("")}
       </div></div>`, "mt-6") : ""}
   `;
-  $("#btn-lista").onclick = gerarListaCompras;
 }
 
 // Cor das linhas alternadas: troque só aqui (ex.: secondary/25, secondary/40, secondary/60).
@@ -548,34 +546,102 @@ function agrupar(arr, keyFn) {
   return arr.reduce((acc, x) => { const k = keyFn(x); (acc[k] = acc[k] || []).push(x); return acc; }, {});
 }
 
-async function gerarListaCompras() {
-  if (!window.jspdf) return showToast("A biblioteca de PDF não carregou. Recarregue a página.", "error");
+// Calcula o que falta comprar: o que as cestas esperadas precisam menos o que tem no estoque.
+async function calcularListaCompras() {
   const [esperadas, comp] = await Promise.all([
     db.from("v_cestas_esperadas").select("*"),
     db.from("cesta_itens").select("tipo_cesta_id, quantidade, variacoes(id, tamanho, unidade, quantidade_estoque, itens(nome, categorias(nome)))"),
   ]);
-  if (comp.error) return showToast("Erro: " + comp.error.message, "error");
-  const linhas = comp.data || [];
-  if (!linhas.length) return showToast("Primeiro cadastre o que vai em cada cesta (tela Itens).", "info");
+  if (esperadas.error) throw esperadas.error;
+  if (comp.error) throw comp.error;
 
   const espMap = Object.fromEntries((esperadas.data || []).map(e => [e.tipo_cesta_id, Number(e.esperadas)]));
-
   const need = {};
-  for (const row of linhas) {
+  for (const row of comp.data || []) {
     const v = row.variacoes;
     if (!v) continue;
     if (!need[v.id]) need[v.id] = {
       item: v.itens?.nome || "?", tamanho: v.tamanho, unidade: v.unidade,
-      categoria: v.itens?.categorias?.nome || "Outros", precisa: 0, estoque: Number(v.quantidade_estoque),
+      // Estoque negativo (produto nunca contado, mas usado em montagem) conta como zero.
+      categoria: v.itens?.categorias?.nome || "Outros", precisa: 0, estoque: Math.max(0, Number(v.quantidade_estoque)),
     };
     need[v.id].precisa += (espMap[row.tipo_cesta_id] || 0) * Number(row.quantidade);
   }
 
-  const faltam = Object.values(need)
-    .map(n => ({ ...n, falta: Math.max(0, Math.ceil(n.precisa - n.estoque)) }))
-    .filter(n => n.falta > 0)
-    .sort((a, b) => a.categoria.localeCompare(b.categoria) || a.item.localeCompare(b.item));
+  const todos = Object.values(need)
+    .map(n => ({ ...n, precisa: Math.ceil(n.precisa), falta: Math.max(0, Math.ceil(n.precisa - n.estoque)) }))
+    .sort((a, b) => a.categoria.localeCompare(b.categoria) || a.item.localeCompare(b.item) || a.tamanho - b.tamanho);
 
+  return {
+    semComposicao: !(comp.data || []).length,
+    totalCestas: Object.values(espMap).reduce((s, n) => s + n, 0),
+    esperadas: esperadas.data || [],
+    faltam: todos.filter(n => n.falta > 0),
+    completos: todos.filter(n => n.falta === 0),
+  };
+}
+
+async function pageCompras() {
+  const lista = await calcularListaCompras();
+  const mes = new Date().toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
+
+  if (lista.semComposicao) {
+    app.innerHTML = pageHeader("Lista de compras", mes) + card(`<div class="p-5 text-on-surface-variant">
+      Primeiro cadastre o que vai em cada cesta (tela <a href="#itens" class="text-secondary font-medium">Itens</a>).</div>`);
+    return;
+  }
+
+  const linha = (n) => `<tr class="${LISTRA}">
+      <td class="px-3 py-2"><span class="font-medium">${esc(n.item)}</span>
+        <span class="text-on-surface-variant text-sm">· ${esc(embalagem(n))}</span></td>
+      <td class="px-3 py-2 text-right text-on-surface-variant">${fmtNum(n.precisa)}</td>
+      <td class="px-3 py-2 text-right text-on-surface-variant">${fmtNum(n.estoque)}</td>
+      <td class="px-3 py-2 text-right font-bold text-primary text-lg">${n.falta}</td>
+    </tr>`;
+  const tabela = (itens) => `<div class="rounded-md overflow-x-auto border border-outline-light">
+      <table class="w-full text-left">
+        <thead class="bg-surface-variant text-on-surface-variant text-sm">
+          <tr><th class="px-3 py-2 font-semibold">Produto</th>
+            <th class="px-3 py-2 font-semibold text-right">Precisa</th>
+            <th class="px-3 py-2 font-semibold text-right">Tem</th>
+            <th class="px-3 py-2 font-semibold text-right">Comprar</th></tr>
+        </thead>
+        <tbody>${itens.map(linha).join("")}</tbody>
+      </table></div>`;
+  const porCat = agrupar(lista.faltam, n => n.categoria);
+
+  app.innerHTML = pageHeader("Lista de compras", `O que falta comprar pras cestas de ${mes}.`) + `
+    <div class="flex flex-wrap items-center gap-4 mb-5">
+      <button id="btn-pdf" class="bg-accent-orange text-white font-semibold px-6 h-14 rounded-md shadow hover:opacity-90 flex items-center gap-2"
+        ${lista.faltam.length ? "" : "disabled"}>
+        <span class="material-symbols-outlined">picture_as_pdf</span> Gerar PDF</button>
+      <div class="flex items-center gap-2 text-on-surface-variant">
+        Para <b class="text-primary">${lista.totalCestas}</b> cestas:
+        ${lista.esperadas.map(e => `<span class="flex items-center gap-1">${seloCesta(e.cesta)}<b>${e.esperadas}</b></span>`).join("")}
+      </div>
+    </div>
+    <div class="flex items-center gap-2 bg-surface-variant text-on-surface-variant px-4 py-3 rounded-md mb-5 text-sm">
+      <span class="material-symbols-outlined">info</span>
+      <span><b>Comprar</b> = o que as cestas precisam (<b>Precisa</b>) menos o que já tem no estoque (<b>Tem</b>).</span>
+    </div>
+    <div class="space-y-5">
+      ${lista.faltam.length ? Object.entries(porCat).map(([cat, itens]) => card(`<div class="p-5">
+        <h3 class="font-display font-semibold text-lg text-primary mb-3">${esc(cat)}</h3>
+        ${tabela(itens)}</div>`)).join("")
+      : card(`<div class="p-5 text-on-surface-variant">Tudo em estoque! Nada a comprar. 🎉</div>`)}
+      ${lista.completos.length ? card(`<details class="p-5">
+        <summary class="cursor-pointer font-display font-semibold text-lg text-primary">
+          Já tem o suficiente <span class="text-on-surface-variant text-base font-sans font-normal">(${lista.completos.length} produtos)</span></summary>
+        <div class="mt-3">${tabela(lista.completos)}</div>
+      </details>`) : ""}
+    </div>`;
+
+  $("#btn-pdf").onclick = () => gerarPdfCompras(lista);
+}
+
+function gerarPdfCompras(lista) {
+  if (!window.jspdf) return showToast("A biblioteca de PDF não carregou. Recarregue a página.", "error");
+  const { faltam, totalCestas } = lista;
   if (!faltam.length) return showToast("Tudo em estoque! Nada a comprar.", "success");
 
   const { jsPDF } = window.jspdf;
@@ -586,23 +652,41 @@ async function gerarListaCompras() {
   doc.setFont("helvetica", "bold"); doc.setFontSize(18); doc.setTextColor(19, 32, 74);
   doc.text("Lista de Compras", 14, y); y += 7;
   doc.setFont("helvetica", "normal"); doc.setFontSize(11); doc.setTextColor(74, 85, 104);
-  doc.text(`Pastoral da Partilha - ${mes}`, 14, y); y += 10;
+  doc.text(`Pastoral da Partilha - ${mes}`, 14, y); y += 6;
+  doc.setFontSize(10);
+  doc.text(`Para ${totalCestas} cestas esperadas. "Comprar" = o que as cestas precisam menos o que já tem no estoque.`, 14, y); y += 10;
+
+  // Colunas (alinhadas à direita)
+  const X_PRECISA = 150, X_TEM = 172, X_COMPRAR = 196;
+  const cabecalho = () => {
+    doc.setFont("helvetica", "bold"); doc.setFontSize(10); doc.setTextColor(74, 85, 104);
+    doc.text("Precisa", X_PRECISA, y, { align: "right" });
+    doc.text("Tem", X_TEM, y, { align: "right" });
+    doc.text("Comprar", X_COMPRAR, y, { align: "right" });
+    y += 2; doc.setDrawColor(203, 213, 225); doc.line(14, y, X_COMPRAR, y); y += 6;
+  };
+  cabecalho();
 
   let cat = "";
   for (const n of faltam) {
-    if (y > 275) { doc.addPage(); y = 20; }
+    if (y > 275) { doc.addPage(); y = 20; cabecalho(); }
     if (n.categoria !== cat) {
       cat = n.categoria; y += 2;
       doc.setFont("helvetica", "bold"); doc.setFontSize(13); doc.setTextColor(19, 32, 74);
       doc.text(cat, 14, y); y += 7;
     }
     doc.setFont("helvetica", "normal"); doc.setFontSize(12); doc.setTextColor(26, 32, 44);
-    doc.text(`( )   ${n.falta}x   ${n.item} - ${fmtNum(n.tamanho)} ${n.unidade}`, 18, y);
+    doc.text(`( )   ${n.item} - ${fmtNum(n.tamanho)} ${n.unidade}`, 18, y);
+    doc.setTextColor(74, 85, 104);
+    doc.text(fmtNum(n.precisa), X_PRECISA, y, { align: "right" });
+    doc.text(fmtNum(n.estoque), X_TEM, y, { align: "right" });
+    doc.setFont("helvetica", "bold"); doc.setTextColor(19, 32, 74);
+    doc.text(String(n.falta), X_COMPRAR, y, { align: "right" });
     y += 8;
   }
 
   doc.save(`lista-de-compras-${hojeISO()}.pdf`);
-  showToast("Lista de compras gerada!");
+  showToast("PDF da lista de compras gerado!");
 }
 
 const NAV = [
@@ -610,11 +694,12 @@ const NAV = [
   { id: "recebimento", label: "Contagem",            icon: "input",           color: "text-accent-orange" },
   { id: "montagem",    label: "Montagem de cestas",  icon: "shopping_basket", color: "text-accent-green" },
   { id: "estoque",     label: "Estoque",             icon: "inventory_2",     color: "text-accent-blue" },
-  { id: "itens",       label: "Itens",               icon: "tune",            color: "" },
+  { id: "compras",     label: "Lista de compras",    icon: "shopping_cart",   color: "text-accent-orange" },
+  { id: "itens",      label: "Itens",               icon: "tune",            color: "" },
 ];
 const ROTAS = {
   inicio: pageInicio, recebimento: pageRecebimento, montagem: pageMontagem,
-  estoque: pageEstoque, familias: pageFamilias, itens: pageItens,
+  estoque: pageEstoque, familias: pageFamilias, itens: pageItens, compras: pageCompras,
 };
 
 function renderNav(ativa) {
