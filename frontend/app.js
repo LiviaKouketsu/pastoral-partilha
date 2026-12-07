@@ -132,10 +132,95 @@ const LISTRA = "odd:bg-white even:bg-secondary/40";
 const fmtDia = (iso) => iso.split("-").reverse().join("/");
 const fmtDiaLongo = (iso) => new Date(iso + "T12:00:00").toLocaleDateString("pt-BR",
   { weekday: "long", day: "2-digit", month: "long", year: "numeric" });
-// Faz o ícone nativo do calendário cobrir o campo todo (clicar em qualquer lugar abre o calendário).
-const CAL_CHEIO = "[&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 " +
-  "[&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:h-full " +
-  "[&::-webkit-calendar-picker-indicator]:opacity-0 [&::-webkit-calendar-picker-indicator]:cursor-pointer";
+
+// ---------- Calendário próprio (no lugar do calendário do navegador) ----------
+// campoData(id, valor) gera o campo; ativarCalendario(id) liga o calendário.
+// O valor fica num <input type="hidden" id="..."> (formato AAAA-MM-DD) e dispara "change" ao escolher um dia.
+const MESES = ["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
+const calendarios = {};
+
+function campoData(id, valor) {
+  return `<div class="relative" data-cal="${id}">
+    <input type="hidden" id="${id}" value="${valor}">
+    <button type="button" class="cal-btn relative w-full h-14 pl-12 pr-10 rounded-lg border-2 border-outline-light bg-surface-ground
+        text-left font-semibold text-lg text-primary hover:border-secondary focus:outline-none focus:border-secondary transition">
+      <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-secondary">calendar_month</span>
+      <span class="cal-texto">${valor ? fmtDia(valor) : "Escolha o dia"}</span>
+      <span class="cal-seta material-symbols-outlined absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant transition-transform">expand_more</span>
+    </button>
+    <div class="cal-pop hidden absolute z-40 left-0 mt-2 w-[328px] max-w-[calc(100vw-2.5rem)] bg-surface rounded-lg shadow-xl border border-outline-light p-4"></div>
+  </div>`;
+}
+
+function ativarCalendario(id, { legenda = "" } = {}) {
+  const box = document.querySelector(`[data-cal="${id}"]`);
+  const input = box.querySelector("input");
+  const btn = box.querySelector(".cal-btn");
+  const pop = box.querySelector(".cal-pop");
+  let marcados = new Set();
+  let ano, mes;
+  const irPara = (iso) => { const d = new Date((iso || hojeISO()) + "T12:00:00"); ano = d.getFullYear(); mes = d.getMonth(); };
+  const iso = (a, m, d) => `${a}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+
+  function desenhar() {
+    const hoje = hojeISO(), sel = input.value;
+    const inicio = new Date(ano, mes, 1).getDay();
+    const total = new Date(ano, mes + 1, 0).getDate();
+    let dias = "";
+    for (let i = 0; i < inicio; i++) dias += `<span></span>`;
+    for (let d = 1; d <= total; d++) {
+      const k = iso(ano, mes, d);
+      const ehSel = k === sel, ehHoje = k === hoje, tem = marcados.has(k);
+      dias += `<button type="button" data-dia="${k}" class="relative h-10 w-10 mx-auto rounded-full text-sm font-medium transition
+          ${ehSel ? "bg-primary text-white font-bold shadow" : ehHoje ? "ring-2 ring-secondary text-primary font-bold hover:bg-surface-variant" : "text-on-surface hover:bg-surface-variant"}">
+          ${d}${tem ? `<span class="absolute bottom-1 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full ${ehSel ? "bg-white" : "bg-accent-orange"}"></span>` : ""}
+        </button>`;
+    }
+    pop.innerHTML = `
+      <div class="flex items-center justify-between mb-3">
+        <button type="button" data-nav="-1" class="w-10 h-10 rounded-full hover:bg-surface-variant text-primary flex items-center justify-center">
+          <span class="material-symbols-outlined">chevron_left</span></button>
+        <div class="font-display font-semibold text-primary">${MESES[mes]} ${ano}</div>
+        <button type="button" data-nav="1" class="w-10 h-10 rounded-full hover:bg-surface-variant text-primary flex items-center justify-center">
+          <span class="material-symbols-outlined">chevron_right</span></button>
+      </div>
+      <div class="grid grid-cols-7 text-center text-xs font-semibold text-on-surface-variant mb-1">
+        ${["D","S","T","Q","Q","S","S"].map(x => `<span class="h-8 flex items-center justify-center">${x}</span>`).join("")}
+      </div>
+      <div class="grid grid-cols-7 gap-y-1">${dias}</div>
+      <div class="flex items-center justify-between mt-3 pt-3 border-t border-outline-light">
+        <span class="text-xs text-on-surface-variant flex items-center gap-1">
+          ${marcados.size && legenda ? `<span class="w-2 h-2 rounded-full bg-accent-orange"></span> ${esc(legenda)}` : ""}</span>
+        <button type="button" data-hoje class="text-secondary font-semibold text-sm px-3 h-9 rounded-md hover:bg-surface-variant">Hoje</button>
+      </div>`;
+    pop.querySelectorAll("[data-nav]").forEach(b => b.onclick = (ev) => {
+      ev.stopPropagation();
+      mes += Number(b.dataset.nav);
+      if (mes < 0) { mes = 11; ano--; } if (mes > 11) { mes = 0; ano++; }
+      desenhar();
+    });
+    pop.querySelectorAll("[data-dia]").forEach(b => b.onclick = () => escolher(b.dataset.dia));
+    pop.querySelector("[data-hoje]").onclick = () => escolher(hoje);
+  }
+
+  function abrir() { irPara(input.value); desenhar(); pop.classList.remove("hidden"); box.querySelector(".cal-seta").classList.add("rotate-180"); }
+  function fechar() { pop.classList.add("hidden"); box.querySelector(".cal-seta").classList.remove("rotate-180"); }
+  function definir(v) { input.value = v; box.querySelector(".cal-texto").textContent = v ? fmtDia(v) : "Escolha o dia"; }
+  function escolher(v) { fechar(); if (v === input.value) return; definir(v); input.dispatchEvent(new Event("change")); }
+
+  btn.onclick = () => pop.classList.contains("hidden") ? abrir() : fechar();
+  const foraDoCalendario = (ev) => {
+    if (!document.body.contains(box)) return document.removeEventListener("click", foraDoCalendario);
+    if (!box.contains(ev.target)) fechar();
+  };
+  document.addEventListener("click", foraDoCalendario);
+  box.addEventListener("keydown", (ev) => { if (ev.key === "Escape") fechar(); });
+
+  return calendarios[id] = {
+    definir,
+    marcar(lista) { marcados = new Set(lista); if (!pop.classList.contains("hidden")) desenhar(); },
+  };
+}
 
 async function pageRecebimento(dataInicial = hojeISO()) {
   const variacoes = await getVariacoes();
@@ -145,13 +230,7 @@ async function pageRecebimento(dataInicial = hojeISO()) {
     ${card(`<div class="p-5 grid gap-5 sm:grid-cols-2">
       <div>
         <span class="block text-sm font-semibold text-on-surface-variant mb-2">Dia da contagem</span>
-        <div class="relative">
-          <span class="material-symbols-outlined absolute z-10 left-3 top-1/2 -translate-y-1/2 text-secondary pointer-events-none">calendar_month</span>
-          <input id="rec-data" type="date" value="${dataInicial}"
-            class="relative w-full h-14 pl-12 pr-10 rounded-lg border-2 border-outline-light bg-surface-ground
-                   font-semibold text-lg text-primary cursor-pointer focus:border-secondary focus:ring-0 ${CAL_CHEIO}">
-          <span class="material-symbols-outlined absolute z-10 right-3 top-1/2 -translate-y-1/2 text-on-surface-variant pointer-events-none">expand_more</span>
-        </div>
+        ${campoData("rec-data", dataInicial)}
         <p id="rec-data-longa" class="text-sm text-on-surface-variant mt-2 first-letter:uppercase"></p>
       </div>
       <div>
@@ -184,6 +263,7 @@ async function pageRecebimento(dataInicial = hojeISO()) {
     (linhas || []).forEach(l => { porDia[l.data] = (porDia[l.data] || 0) + 1; });
     const atual = $("#rec-data").value;
     const dias = Object.entries(porDia);
+    calendarios["rec-data"]?.marcar(Object.keys(porDia));
     sel.innerHTML = !dias.length ? `<option value="">Nenhuma contagem salva ainda</option>` :
       `<option value="" ${porDia[atual] ? "" : "selected"}>Escolha um dia…</option>` +
       dias.map(([dia, n]) => `<option value="${dia}" ${dia === atual ? "selected" : ""}>${fmtDia(dia)} · ${n} ${n === 1 ? "item" : "itens"}</option>`).join("");
@@ -323,11 +403,11 @@ async function pageRecebimento(dataInicial = hojeISO()) {
     pageRecebimento(data);
   };
 
+  ativarCalendario("rec-data", { legenda: "dia com contagem" });
   $("#rec-data").onchange = trocarDia;
-  $("#rec-data").onclick = (ev) => { try { ev.target.showPicker(); } catch (_) {} };
   $("#rec-dias").onchange = (ev) => {
     if (!ev.target.value) return;
-    $("#rec-data").value = ev.target.value;
+    calendarios["rec-data"].definir(ev.target.value);
     trocarDia();
   };
   renderGrupos();
@@ -348,12 +428,11 @@ async function pageMontagem() {
   const coresCard = { P: "accent-green", M: "accent-blue", G: "error" };
 
   app.innerHTML = pageHeader("Montagem de cestas", "Marque as cestas montadas no dia.") + `
-    <div class="mb-5">
-      <label class="block w-fit">
-        <span class="text-sm font-medium text-on-surface-variant">Dia da montagem</span>
-        <input id="mt-data" type="date" value="${data}" class="mt-1 block rounded-md border-outline h-12 px-3">
-      </label>
-    </div>
+    ${card(`<div class="p-5">
+      <span class="block text-sm font-semibold text-on-surface-variant mb-2">Dia da montagem</span>
+      <div class="max-w-sm">${campoData("mt-data", data)}</div>
+      <p class="text-sm text-on-surface-variant mt-2 first-letter:uppercase">${fmtDiaLongo(data)}</p>
+    </div>`, "mb-5")}
     <div class="flex items-center gap-2 bg-warning-container text-on-warning-container px-4 py-3 rounded-md mb-5 text-sm">
       <span class="material-symbols-outlined">info</span>
       Ao confirmar, os ingredientes de cada cesta são descontados do estoque.
@@ -398,7 +477,10 @@ async function pageMontagem() {
       }).join("")}
     </div>`;
 
+  ativarCalendario("mt-data", { legenda: "dia com montagem" });
   $("#mt-data").onchange = (e) => { location.hash = `#montagem?d=${e.target.value}`; };
+  db.from("montagens").select("data").then(({ data: ms }) =>
+    calendarios["mt-data"]?.marcar((ms || []).map(m => m.data)));
 
   $("#esp-salvar").onclick = async () => {
     for (const i of document.querySelectorAll(".esp-input")) {
@@ -804,4 +886,3 @@ $("#backdrop")?.addEventListener("click", fecharMenuMobile);
 window.addEventListener("hashchange", router);
 window.addEventListener("DOMContentLoaded", router);
 router();
-
