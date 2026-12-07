@@ -669,15 +669,31 @@ async function pageItens() {
   $("#item-form").onsubmit = async (e) => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(e.target));
-    const { data: novo, error } = await db.from("itens").insert({
-      nome: fd.nome.trim(), categoria_id: Number(fd.categoria_id), vai_na_cesta: !!fd.vai_na_cesta,
-    }).select().single();
-    if (error) return showToast("Erro: " + error.message, "error");
-    const { error: e2 } = await db.from("variacoes").insert({
-      item_id: novo.id, tamanho: Number(fd.tamanho), unidade: fd.unidade.trim(),
-    });
-    if (e2) return showToast("Item criado, mas erro no tamanho: " + e2.message, "error");
-    showToast("Item cadastrado!"); pageItens();
+    const nome = fd.nome.trim();
+    const categoria_id = Number(fd.categoria_id);
+
+    const { data: existente } = await db.from("itens")
+      .select("id").eq("categoria_id", categoria_id).eq("nome", nome).maybeSingle();
+
+    let itemId = existente?.id;
+    if (!itemId) {
+      const { data: novo, error } = await db.from("itens").insert({
+        nome, categoria_id, vai_na_cesta: !!fd.vai_na_cesta,
+      }).select().single();
+      if (error) return showToast("Erro: " + error.message, "error");
+      itemId = novo.id;
+    }
+
+    const tamanho = Number(fd.tamanho), unidade = fd.unidade.trim();
+    const { error: e2 } = await db.from("variacoes").insert({ item_id: itemId, tamanho, unidade });
+    if (e2) {
+      const dup = /duplicate|unique/i.test(e2.message);
+      return showToast(dup
+        ? `${nome} já tem o tamanho ${fmtNum(tamanho)} ${unidade}.`
+        : "Erro: " + e2.message, "error");
+    }
+    showToast(existente ? `Tamanho adicionado a ${nome}!` : "Item cadastrado!");
+    pageItens();
   };
 }
 
