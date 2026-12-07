@@ -153,7 +153,7 @@ async function pageRecebimento(dataInicial = hojeISO()) {
     <div class="p-5">
       <h3 class="font-display font-semibold text-lg text-primary mb-3">${esc(cat)}</h3>
       <div class="rounded-md overflow-hidden border border-outline-light">
-        ${itens.map(v => `<div class="flex items-center gap-3 px-3 py-2 odd:bg-white even:bg-secondary/10">
+        ${itens.map(v => `<div class="flex items-center gap-3 px-3 py-2 odd:bg-white even:bg-secondary/25">
           <div class="flex-1"><span class="font-medium">${esc(v.item)}</span>
             <span class="text-on-surface-variant text-sm">· ${esc(embalagem(v))}</span></div>
           <span class="text-sm text-on-surface-variant">tem <span data-tem="${v.id}">${fmtNum(v.estoque)}</span></span>
@@ -194,7 +194,7 @@ async function pageRecebimento(dataInicial = hojeISO()) {
         Já contado neste dia <span class="text-on-surface-variant text-base font-sans font-normal">(${ents.length} linhas · toque para ver e corrigir)</span></summary>
       <p class="text-on-surface-variant text-sm my-3">Contou errado? Exclua a linha e digite a quantidade certa de novo lá embaixo.</p>
       <div class="rounded-md overflow-hidden border border-outline-light">
-        ${ents.map(e => `<div class="flex items-center gap-3 px-3 py-2 odd:bg-white even:bg-secondary/10">
+        ${ents.map(e => `<div class="flex items-center gap-3 px-3 py-2 odd:bg-white even:bg-secondary/25">
           <div class="flex-1"><span class="font-medium">${esc(e.variacoes?.itens?.nome || "Item")}</span>
             <span class="text-on-surface-variant text-sm">${e.variacoes ? "· " + esc(embalagem(e.variacoes)) : ""}</span></div>
           <span class="font-semibold w-12 text-right">${fmtNum(e.quantidade)}</span>
