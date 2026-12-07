@@ -804,3 +804,4 @@ $("#backdrop")?.addEventListener("click", fecharMenuMobile);
 window.addEventListener("hashchange", router);
 window.addEventListener("DOMContentLoaded", router);
 router();
+
