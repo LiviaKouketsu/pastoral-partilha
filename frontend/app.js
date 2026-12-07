@@ -128,19 +128,21 @@ async function pageInicio() {
   $("#btn-lista").onclick = gerarListaCompras;
 }
 
-async function pageRecebimento() {
+async function pageRecebimento(dataInicial = hojeISO()) {
   const variacoes = await getVariacoes();
   const porCat = agrupar(variacoes, v => v.categoria);
+  const porId = Object.fromEntries(variacoes.map(v => [v.id, v]));
 
   app.innerHTML = pageHeader("Contagem de alimentos", "Digite o que chegou. Entra no estoque na hora.") + `
     <div class="flex flex-wrap items-end gap-4 mb-5">
       <label class="block">
         <span class="text-sm font-medium text-on-surface-variant">Dia da contagem</span>
-        <input id="rec-data" type="date" value="${hojeISO()}" class="mt-1 block rounded-md border-outline h-12 px-3">
+        <input id="rec-data" type="date" value="${dataInicial}" class="mt-1 block rounded-md border-outline h-12 px-3">
       </label>
       <a href="#itens" class="inline-flex items-center gap-1 text-secondary font-medium h-12">
         <span class="material-symbols-outlined">add</span> Cadastrar um item novo</a>
     </div>
+    <div id="rec-feitas"></div>
     <div id="rec-grupos" class="space-y-5"></div>
     <div class="sticky bottom-0 bg-surface-ground pt-4 mt-6">
       <button id="rec-salvar" class="w-full sm:w-auto bg-accent-green text-white font-semibold px-8 h-14 rounded-md shadow hover:opacity-90 flex items-center justify-center gap-2">
@@ -150,11 +152,11 @@ async function pageRecebimento() {
   $("#rec-grupos").innerHTML = Object.entries(porCat).map(([cat, itens]) => card(`
     <div class="p-5">
       <h3 class="font-display font-semibold text-lg text-primary mb-3">${esc(cat)}</h3>
-        <div class="rounded-md overflow-hidden border border-outline-light">
+      <div class="rounded-md overflow-hidden border border-outline-light">
         ${itens.map(v => `<div class="flex items-center gap-3 px-3 py-2 odd:bg-white even:bg-secondary/10">
           <div class="flex-1"><span class="font-medium">${esc(v.item)}</span>
             <span class="text-on-surface-variant text-sm">· ${esc(embalagem(v))}</span></div>
-          <span class="text-sm text-on-surface-variant">tem ${fmtNum(v.estoque)}</span>
+          <span class="text-sm text-on-surface-variant">tem <span data-tem="${v.id}">${fmtNum(v.estoque)}</span></span>
           <input type="number" min="0" step="1" inputmode="numeric" data-var="${v.id}"
             class="rec-input w-24 h-12 text-center rounded-md border-outline" placeholder="0">
         </div>`).join("")}
@@ -171,8 +173,56 @@ async function pageRecebimento() {
     const { error } = await db.from("entradas").insert(linhas);
     if (error) return showToast("Erro ao salvar: " + error.message, "error");
     showToast(`Contagem salva! ${linhas.length} item(ns) no estoque.`);
-    pageRecebimento();
+    pageRecebimento(data);
   };
+
+  // Lista do que já foi contado no dia escolhido, com botão de excluir.
+  // Ao excluir, o próprio banco tira a quantidade do estoque (trigger em entradas).
+  async function carregarFeitas() {
+    const box = $("#rec-feitas");
+    const dia = $("#rec-data").value || hojeISO();
+    const { data: ents, error } = await db.from("entradas")
+      .select("id,quantidade,variacao_id, variacoes(tamanho,unidade, itens(nome))")
+      .eq("data", dia).order("criado_em", { ascending: false });
+    if (error) { box.innerHTML = ""; return showToast("Erro ao carregar a contagem: " + error.message, "error"); }
+    if (!ents.length) { box.innerHTML = ""; return; }
+    const nomeDe = e => `${e.variacoes?.itens?.nome || ""} ${e.variacoes ? embalagem(e.variacoes) : ""}`;
+    ents.sort((a, b) => nomeDe(a).localeCompare(nomeDe(b)));
+    const aberto = box.querySelector("details")?.open ? "open" : "";
+    box.innerHTML = card(`<details class="p-5" ${aberto}>
+      <summary class="cursor-pointer font-display font-semibold text-lg text-primary">
+        Já contado neste dia <span class="text-on-surface-variant text-base font-sans font-normal">(${ents.length} linhas · toque para ver e corrigir)</span></summary>
+      <p class="text-on-surface-variant text-sm my-3">Contou errado? Exclua a linha e digite a quantidade certa de novo lá embaixo.</p>
+      <div class="rounded-md overflow-hidden border border-outline-light">
+        ${ents.map(e => `<div class="flex items-center gap-3 px-3 py-2 odd:bg-white even:bg-secondary/10">
+          <div class="flex-1"><span class="font-medium">${esc(e.variacoes?.itens?.nome || "Item")}</span>
+            <span class="text-on-surface-variant text-sm">${e.variacoes ? "· " + esc(embalagem(e.variacoes)) : ""}</span></div>
+          <span class="font-semibold w-12 text-right">${fmtNum(e.quantidade)}</span>
+          <button data-del="${e.id}" title="Excluir esta linha"
+            class="rec-del w-12 h-12 flex items-center justify-center rounded-md text-error hover:bg-error-container">
+            <span class="material-symbols-outlined">delete</span></button>
+        </div>`).join("")}
+      </div>
+    </details>`, "mb-5");
+    box.querySelectorAll(".rec-del").forEach(btn => btn.onclick = async () => {
+      const e = ents.find(x => x.id === Number(btn.dataset.del));
+      const nome = e.variacoes?.itens?.nome || "este item";
+      if (!confirm(`Excluir ${fmtNum(e.quantidade)} de ${nome}? Essa quantidade sai do estoque.`)) return;
+      btn.disabled = true;
+      const { error } = await db.from("entradas").delete().eq("id", e.id);
+      if (error) { btn.disabled = false; return showToast("Erro ao excluir: " + error.message, "error"); }
+      const v = porId[e.variacao_id];
+      if (v) {
+        v.estoque -= Number(e.quantidade);
+        const tem = document.querySelector(`[data-tem="${v.id}"]`);
+        if (tem) tem.textContent = fmtNum(v.estoque);
+      }
+      showToast("Linha excluída e estoque corrigido.");
+      carregarFeitas();
+    });
+  }
+  $("#rec-data").onchange = carregarFeitas;
+  carregarFeitas();
 }
 
 async function pageMontagem() {
